@@ -49,7 +49,8 @@ function validateBody(body) {
   const scopes = Array.isArray(body?.scopes) ? [...new Set(body.scopes)] : [];
   if (name.length < 2 || name.length > 80) return { error: "Application name must be between 2 and 80 characters." };
   if (!redirects) return { error: "Add 1–10 valid redirect URIs. Production URLs must use HTTPS." };
-  if (!scopes.length || scopes.some(scope => !["profile", "email"].includes(scope))) return { error: "Select at least one supported permission." };
+  const allowedScopes = ["profile","email","profile.read","profile.bio.read","profile.avatar.read","profile.banner.read","profile.display_name.read","profile.username.read","account.id.read","account.created_at.read","account.status.read","account.verified.read","account.email.read","account.locale.read","account.preferences.read","account.preferences.write"];
+  if (!scopes.length || scopes.some(scope => typeof scope !== "string" || !allowedScopes.includes(scope))) return { error: "Select at least one supported permission." };
   return { value: { name, redirects, scopes } };
 }
 
