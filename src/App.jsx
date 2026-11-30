@@ -77,6 +77,7 @@ function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) || "");
   const [user, setUser] = useState(null);
   const [apps, setApps] = useState([]);
+  const [verificationApps, setVerificationApps] = useState([]);
   const [page, setPage] = useState("overview");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -85,7 +86,7 @@ function App() {
   const [mobileNav, setMobileNav] = useState(false);
   const [modal, setModal] = useState(null);
   const [search, setSearch] = useState("");
-  const [form, setForm] = useState({ name: "", redirect_uris: "", scopes: ["profile.read"] });
+  const [form, setForm] = useState({ name: "", redirect_uris: "", scopes: ["profile.read"],app_type:"application" });
 
   const load = async activeToken => {
     const [identity, registered] = await Promise.all([
@@ -98,6 +99,7 @@ function App() {
     ]);
     setUser(identity);
     setApps(registered.apps || []);
+    api("/api/verification",activeToken).then(result=>setVerificationApps(result.apps||[])).catch(()=>setVerificationApps([]));
   };
 
   useEffect(() => {
@@ -151,23 +153,23 @@ function App() {
   const signOut = async () => {
     const oldToken = token;
     sessionStorage.removeItem(TOKEN_KEY);
-    setToken(""); setUser(null); setApps([]);
+    setToken(""); setUser(null); setApps([]); setVerificationApps([]);
     try { await fetch(ACCOUNTS + "/oauth/revoke", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: oldToken }) }); } catch {}
   };
 
   const openCreate = () => {
-    setForm({ name: "", redirect_uris: "", scopes: ["profile.read"] });
+    setForm({ name: "", redirect_uris: "", scopes: ["profile.read"],app_type:"application" });
     setModal({ mode: "create" }); setError("");
   };
   const openEdit = app => {
-    setForm({ name: app.name, redirect_uris: app.redirect_uris.join("\n"), scopes: app.scopes || ["profile.read"] });
+    setForm({ name: app.name, redirect_uris: app.redirect_uris.join("\n"), scopes: app.scopes || ["profile.read"],app_type:app.app_type||"application" });
     setModal({ mode: "edit", app }); setError("");
   };
   const saveApp = async event => {
     event.preventDefault();
     setBusy(true); setError("");
     try {
-      const payload = { name: form.name.trim(), redirect_uris: form.redirect_uris.split(/[\n,]/).map(x => x.trim()).filter(Boolean), scopes: form.scopes };
+      const payload = { name: form.name.trim(), redirect_uris: form.redirect_uris.split(/[\n,]/).map(x => x.trim()).filter(Boolean), scopes: form.scopes,app_type:form.app_type };
       if (modal.mode === "create") {
         const result = await api("/api/apps", token, { method: "POST", body: JSON.stringify(payload) });
         setApps(current => [result.app, ...current]);
@@ -191,6 +193,18 @@ function App() {
       setModal(null);
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
+  };
+
+  const setVerification=async(app,verified)=>{
+    if(verified&&!window.confirm("Confirm TC staff has reviewed "+app.name+"? This badge identifies TC-approved applications."))return;
+    setBusy(true);setError("");
+    try{
+      const res=await api("/api/verification/"+encodeURIComponent(app.client_id),token,{method:"PATCH",body:JSON.stringify({verified})});
+      setVerificationApps(items=>items.map(item=>item.client_id===app.client_id?{...item,verified:res.verified}:item));
+      setApps(items=>items.map(item=>item.client_id===app.client_id?{...item,verified:res.verified}:item));
+      setNotice(verified?"Application verified by TC staff.":"Application verification revoked.");
+    }catch(e){setError(e.message);}
+    finally{setBusy(false);}
   };
 
   const copy = async value => {
@@ -224,9 +238,19 @@ function App() {
         {page === "applications" && <section>
           <div className="page-heading"><div><div className="eyebrow">WORKSPACE <span>/</span> APPLICATIONS</div><h1>Applications</h1><p>Manage the applications connected to your TC identity.</p></div><button className="button button-primary" onClick={openCreate}><Plus size={15} /> Create application</button></div>
           <div className="panel"><div className="toolbar"><div className="search-box"><Search size={15} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search applications..." /></div><span className="toolbar-count">{filteredApps.length} of {apps.length} applications</span></div>
-            {filteredApps.length ? <div className="table-wrap"><table><thead><tr><th>APPLICATION</th><th>CLIENT ID</th><th>CREATED</th><th /></tr></thead><tbody>{filteredApps.map(app => <tr key={app.client_id}><td><div className="app-name-cell"><div className="app-icon"><Code2 size={16} /></div><div><strong>{app.name}</strong><span>{app.redirect_uris.length} redirect URI{app.redirect_uris.length === 1 ? "" : "s"}</span></div></div></td><td><button className="copy-value" onClick={() => copy(app.client_id)}><code>{app.client_id}</code><Copy size={13} /></button></td><td className="muted-cell">{prettyDate(app.created_at)}</td><td><button className="row-action" onClick={() => openEdit(app)} title="Edit application"><Settings2 size={15} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><div><Code2 size={22} /></div><strong>{search ? "No matching applications" : "No applications yet"}</strong><span>{search ? "Try another search term." : "Register your first application to get a client ID."}</span>{!search && <button className="button button-secondary" onClick={openCreate}><Plus size={14} /> Create application</button>}</div>}
+            {filteredApps.length ? <div className="table-wrap"><table><thead><tr><th>APPLICATION</th><th>CLIENT ID</th><th>CREATED</th><th /></tr></thead><tbody>{filteredApps.map(app => <tr key={app.client_id}><td><div className="app-name-cell"><div className="app-icon"><Code2 size={16} /></div><div><strong>{app.name} {app.verified&&<span title="Verified by TC staff" style={{color:"#79b7ff"}}>✓</span>}</strong><span>{app.app_type==="plugin"?"Plugin":"Application"} · {app.redirect_uris.length} redirect URI{app.redirect_uris.length === 1 ? "" : "s"}</span></div></div></td><td><button className="copy-value" onClick={() => copy(app.client_id)}><code>{app.client_id}</code><Copy size={13} /></button></td><td className="muted-cell">{prettyDate(app.created_at)}</td><td><button className="row-action" onClick={() => openEdit(app)} title="Edit application"><Settings2 size={15} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><div><Code2 size={22} /></div><strong>{search ? "No matching applications" : "No applications yet"}</strong><span>{search ? "Try another search term." : "Register your first application to get a client ID."}</span>{!search && <button className="button button-secondary" onClick={openCreate}><Plus size={14} /> Create application</button>}</div>}
             <div className="panel-footer"><span>Application credentials are scoped to your TC account.</span><span>{apps.length} total</span></div>
           </div>
+          {verificationApps.length>0&&<div className="panel" style={{marginTop:24,padding:20}}>
+            <h2>TC application verification</h2>
+            <p>Staff review is required. A checkmark identifies an app approved by TC; it is not an absolute guarantee of safety.</p>
+            <div className="recent-list">{verificationApps.map(app=><div className="recent-row" key={app.client_id}>
+              <div className="app-icon"><ShieldCheck size={16}/></div>
+              <div className="recent-main"><strong>{app.name} {app.verified&&<span style={{color:"#79b7ff"}}>✓</span>}</strong><span>{app.app_type==="plugin"?"Plugin":"Application"} · {app.client_id}</span></div>
+              <button className="button button-secondary" disabled={busy} onClick={()=>setVerification(app,!app.verified)}>{app.verified?"Revoke verification":"Verify"}</button>
+            </div>)}</div>
+          </div>}
+
         </section>}
         {page === "docs" && <><Docs /><Guides /></>}
         {page === "guides" && <><Docs /><Guides /></>}
@@ -236,7 +260,7 @@ function App() {
         <footer className="page-footer"><span>© {new Date().getFullYear()} Theegget Creations</span><span><ShieldCheck size={12} /> TC identity services <i /> <a href="https://accounts.theegget.com">TC Accounts <ExternalLink size={11} /></a></span></footer>
       </div>
     </main>
-    {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}><section className="modal-card"><div className="modal-header"><div><div className="eyebrow">APPLICATION SETTINGS</div><h2>{modal.mode === "create" ? "Create application" : "Edit application"}</h2></div><IconButton onClick={() => setModal(null)} title="Close"><X size={17} /></IconButton></div><form onSubmit={saveApp}><label className="field"><span>Application name</span><input required minLength={2} maxLength={80} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="My application" /></label><label className="field"><span>Redirect URIs</span><textarea required rows={4} value={form.redirect_uris} onChange={e => setForm({ ...form, redirect_uris: e.target.value })} placeholder={"https://example.com/auth/callback"} /><small>One exact callback URL per line. HTTPS is required except localhost development and supported TC app schemes.</small></label><div className="field"><span>Permissions (scopes)</span><small>Select only the account information your application needs. Users will be asked to approve the requested permissions when signing in.</small><div className="scope-options">{AVAILABLE_SCOPES.map(scope => <label key={scope.id}><input type="checkbox" checked={form.scopes.includes(scope.id)} onChange={e => setForm(current => ({ ...current, scopes: e.target.checked ? [...current.scopes, scope.id] : current.scopes.filter(x => x !== scope.id) }))} /><span><strong>{scope.label} <code>{scope.id}</code></strong><small>{scope.description}</small></span></label>)}</div></div><div className="modal-actions">{modal.mode === "edit" && <button type="button" className="button button-danger" onClick={() => deleteApp(modal.app)} disabled={busy}><Trash2 size={14} /> Delete</button>}<button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !form.scopes.length}>{busy ? "Saving..." : "Save application"} <ArrowRight size={14} /></button></div></form></section></div>}
+    {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}><section className="modal-card"><div className="modal-header"><div><div className="eyebrow">APPLICATION SETTINGS</div><h2>{modal.mode === "create" ? "Create application" : "Edit application"}</h2></div><IconButton onClick={() => setModal(null)} title="Close"><X size={17} /></IconButton></div><form onSubmit={saveApp}><label className="field"><span>Application name</span><input required minLength={2} maxLength={80} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="My application" /></label><label className="field"><span>Type</span><select value={form.app_type} onChange={e=>setForm({...form,app_type:e.target.value})}><option value="application">Application</option><option value="plugin">Plugin</option></select><small>ChatGPT OAuth callbacks are automatically identified as plugins. Verification requires separate TC staff review.</small></label><label className="field"><span>Redirect URIs</span><textarea required rows={4} value={form.redirect_uris} onChange={e => setForm({ ...form, redirect_uris: e.target.value })} placeholder={"https://example.com/auth/callback"} /><small>One exact callback URL per line. HTTPS is required except localhost development and supported TC app schemes.</small></label><div className="field"><span>Permissions (scopes)</span><small>Select only the account information your application needs. Users will be asked to approve the requested permissions when signing in.</small><div className="scope-options">{AVAILABLE_SCOPES.map(scope => <label key={scope.id}><input type="checkbox" checked={form.scopes.includes(scope.id)} onChange={e => setForm(current => ({ ...current, scopes: e.target.checked ? [...current.scopes, scope.id] : current.scopes.filter(x => x !== scope.id) }))} /><span><strong>{scope.label} <code>{scope.id}</code></strong><small>{scope.description}</small></span></label>)}</div></div><div className="modal-actions">{modal.mode === "edit" && <button type="button" className="button button-danger" onClick={() => deleteApp(modal.app)} disabled={busy}><Trash2 size={14} /> Delete</button>}<button type="button" className="button button-secondary" onClick={() => setModal(null)}>Cancel</button><button type="submit" className="button button-primary" disabled={busy || !form.scopes.length}>{busy ? "Saving..." : "Save application"} <ArrowRight size={14} /></button></div></form></section></div>}
   </div>;
 }
 
