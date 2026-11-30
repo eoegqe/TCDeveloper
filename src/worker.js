@@ -114,6 +114,25 @@ async function appDetail(request, env, user, clientId) {
   return json({ error: "method_not_allowed" }, 405);
 }
 
+async function verifyApps(request,env,user,clientId){
+  const actor=await env.TC.prepare("SELECT role,status FROM users WHERE id=?").bind(user.id).first();
+  if(!actor||actor.status!=="active"||Number(actor.role)<3)return json({error:"staff_only",message:"TC Admin role or higher is required."},403);
+  if(!clientId && request.method==="GET"){
+    const rows=await env.TC.prepare("SELECT c.client_id,c.name,c.owner_user_id,c.redirect_uris_json,COALESCE(m.app_type,'application') AS app_type,COALESCE(m.verified,0) AS verified,m.verified_by,m.verified_at FROM oauth_clients c LEFT JOIN oauth_client_metadata m ON m.client_id=c.client_id ORDER BY c.created_at DESC LIMIT 100").all();
+    return json({apps:(rows.results||[]).map(a=>({...a,verified:Number(a.verified)===1,redirect_uris:JSON.parse(a.redirect_uris_json||"[]")}))});
+  }
+  if(clientId && request.method==="PATCH"){
+    let b;try{b=await request.json()}catch{return json({error:"invalid_json"},400)}
+    if(typeof b?.verified!=="boolean")return json({error:"invalid_verification_value"},400);
+    const app=await env.TC.prepare("SELECT client_id,redirect_uris_json FROM oauth_clients WHERE client_id=?").bind(clientId).first();
+    if(!app)return json({error:"not_found"},404);
+    const redirects=JSON.parse(app.redirect_uris_json||"[]"),type=inferType(redirects,null),now=new Date().toISOString();
+    await env.TC.prepare("INSERT INTO oauth_client_metadata(client_id,app_type,verified,verified_by,verified_at) VALUES(?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET verified=excluded.verified,verified_by=excluded.verified_by,verified_at=excluded.verified_at").bind(clientId,type,b.verified?1:0,b.verified?user.id:null,b.verified?now:null).run();
+    return json({success:true,client_id:clientId,verified:b.verified});
+  }
+  return json({error:"method_not_allowed"},405);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -122,6 +141,8 @@ export default {
       const auth = await authenticate(request);
       if (auth.response) return auth.response;
       try {
+        if (url.pathname === "/api/verification") return await verifyApps(request,env,auth.user,null);
+        if (url.pathname.startsWith("/api/verification/")) return await verifyApps(request,env,auth.user,decodeURIComponent(url.pathname.slice("/api/verification/".length)));
         if (url.pathname === "/api/apps") return await apps(request, env, auth.user);
         if (url.pathname.startsWith("/api/apps/")) {
           const clientId = decodeURIComponent(url.pathname.slice("/api/apps/".length));
