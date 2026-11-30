@@ -1,4 +1,6 @@
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+const CHATGPT_PLUGIN_REDIRECT="https://chatgpt.com/connector_platform_oauth_redirect";
+const inferType=(redirects,declared)=>redirects.includes(CHATGPT_PLUGIN_REDIRECT)||declared==="plugin"?"plugin":"application";
 const PORTAL_CLIENT_ID = "tc_xq5ek4egujLE8Xsnt-MF03iQvxSIaWfc";
 const random = (length = 24) => {
   const bytes = new Uint8Array(length);
@@ -51,19 +53,20 @@ function validateBody(body) {
   if (!redirects) return { error: "Add 1–10 valid redirect URIs. Production URLs must use HTTPS." };
   const allowedScopes = ["profile","email","profile.read","profile.write","profile.bio.read","profile.avatar.read","profile.banner.read","profile.display_name.read","profile.username.read","account.id.read","account.created_at.read","account.status.read","account.verified.read","account.email.read","account.locale.read","account.preferences.read","account.preferences.write"];
   if (!scopes.length || scopes.some(scope => typeof scope !== "string" || !allowedScopes.includes(scope))) return { error: "Select at least one supported permission." };
-  return { value: { name, redirects, scopes } };
+  return { value: { name, redirects, scopes, app_type: inferType(redirects,body?.app_type) } };
 }
 
 async function apps(request, env, user) {
   if (request.method === "GET") {
     const result = await env.TC.prepare(
-      "SELECT client_id, name, redirect_uris_json, scopes_json, created_at FROM oauth_clients WHERE owner_user_id = ? AND client_id != ? ORDER BY created_at DESC"
+      "SELECT c.client_id,c.name,c.redirect_uris_json,c.scopes_json,c.created_at,COALESCE(m.app_type,'application') AS app_type,COALESCE(m.verified,0) AS verified FROM oauth_clients c LEFT JOIN oauth_client_metadata m ON m.client_id=c.client_id WHERE c.owner_user_id=? AND c.client_id!=? ORDER BY c.created_at DESC"
     ).bind(user.id, PORTAL_CLIENT_ID).all();
     return json({ apps: (result.results || []).map(row => ({
       client_id: row.client_id,
       name: row.name,
       redirect_uris: JSON.parse(row.redirect_uris_json || "[]"),
       scopes: JSON.parse(row.scopes_json || '["profile"]'),
+      app_type: row.app_type, verified: Number(row.verified)===1,
       created_at: row.created_at
     })) });
   }
@@ -78,7 +81,8 @@ async function apps(request, env, user) {
       await env.TC.prepare(
         "INSERT INTO oauth_clients (client_id, owner_user_id, name, redirect_uris_json, scopes_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
       ).bind(clientId, user.id, parsed.value.name, JSON.stringify(parsed.value.redirects), JSON.stringify(parsed.value.scopes), createdAt).run();
-      return json({ app: { client_id: clientId, name: parsed.value.name, redirect_uris: parsed.value.redirects, scopes: parsed.value.scopes, created_at: createdAt } }, 201);
+      await env.TC.prepare("INSERT INTO oauth_client_metadata(client_id,app_type) VALUES(?,?)").bind(clientId,parsed.value.app_type).run();
+      return json({ app: { client_id: clientId, name: parsed.value.name, redirect_uris: parsed.value.redirects, scopes: parsed.value.scopes,app_type:parsed.value.app_type,verified:false, created_at: createdAt } }, 201);
     } catch (error) {
       console.error("TC Developer app registration failed:", String(error?.message || error));
       return json({ error: "registration_failed", message: "The application could not be registered. Confirm the TC Accounts OAuth migration is applied." }, 503);
@@ -102,8 +106,10 @@ async function appDetail(request, env, user, clientId) {
       "UPDATE oauth_clients SET name = ?, redirect_uris_json = ?, scopes_json = ? WHERE client_id = ? AND owner_user_id = ?"
     ).bind(parsed.value.name, JSON.stringify(parsed.value.redirects), JSON.stringify(parsed.value.scopes), clientId, user.id).run();
     if (!result.meta?.changes) return json({ error: "not_found", message: "Application not found in your workspace." }, 404);
+    // Changing an app resets verification for staff re-review.
+    await env.TC.prepare("INSERT INTO oauth_client_metadata(client_id,app_type,verified,verified_by,verified_at) VALUES(?,?,0,NULL,NULL) ON CONFLICT(client_id) DO UPDATE SET app_type=excluded.app_type,verified=0,verified_by=NULL,verified_at=NULL").bind(clientId,parsed.value.app_type).run();
     const row = await env.TC.prepare("SELECT created_at FROM oauth_clients WHERE client_id = ? AND owner_user_id = ?").bind(clientId, user.id).first();
-    return json({ app: { client_id: clientId, name: parsed.value.name, redirect_uris: parsed.value.redirects, scopes: parsed.value.scopes, created_at: row?.created_at || null } });
+    return json({ app: { client_id: clientId, name: parsed.value.name, redirect_uris: parsed.value.redirects, scopes: parsed.value.scopes,app_type:parsed.value.app_type,verified:false, created_at: row?.created_at || null } });
   }
   return json({ error: "method_not_allowed" }, 405);
 }
