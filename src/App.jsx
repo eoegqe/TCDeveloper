@@ -311,8 +311,11 @@ function PermissionLab({apps}) {
 }
 
 function ApiPlayground(){
+ const endpoints=["/.well-known/oauth-authorization-server","/oauth/userinfo"];
+ const [endpoint,setEndpoint]=useState(endpoints[0]);
+ const [accessToken,setAccessToken]=useState("");
  const [result,setResult]=useState(null);
  const [busy,setBusy]=useState(false);
- async function run(){setBusy(true);try{const start=performance.now();const response=await fetch(ACCOUNTS+"/.well-known/oauth-authorization-server",{credentials:"omit"});const body=await response.json();setResult({status:response.status,latency_ms:Math.round(performance.now()-start),body});}catch(e){setResult({error:e.message});}finally{setBusy(false);}}
- return <section className="panel"><h2>API playground</h2><p>Send a read-only discovery request without credentials.</p><code>GET /.well-known/oauth-authorization-server</code><button className="button button-secondary" disabled={busy} onClick={run}>{busy?"Requesting…":"Send request"}</button>{result&&<pre>{JSON.stringify(result,null,2)}</pre>}</section>;
+ async function run(){setBusy(true);setResult(null);try{const start=performance.now();const response=await fetch(ACCOUNTS+endpoint,{credentials:"omit",headers:endpoint==="/oauth/userinfo"&&accessToken?{Authorization:"Bearer "+accessToken.trim()}: {}});const body=await response.text();let parsed;try{parsed=JSON.parse(body)}catch{parsed=body}setResult({status:response.status,latency_ms:Math.round(performance.now()-start),body:parsed});}catch(e){setResult({error:e.message});}finally{setBusy(false);}}
+ return <section className="panel"><h2>API playground</h2><p>Test read-only TC Accounts endpoints. Tokens remain in memory and are never saved.</p><select value={endpoint} onChange={e=>{setEndpoint(e.target.value);setResult(null);setAccessToken("")}}>{endpoints.map(p=><option key={p} value={p}>GET {p}</option>)}</select>{endpoint==="/oauth/userinfo"&&<input type="password" autoComplete="off" placeholder="Your test access token" value={accessToken} onChange={e=>setAccessToken(e.target.value)}/>}<button className="button button-secondary" disabled={busy} onClick={run}>{busy?"Requesting…":"Send request"}</button>{result&&<pre>{JSON.stringify(result,null,2)}</pre>}</section>;
 }
