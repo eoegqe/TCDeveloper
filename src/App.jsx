@@ -252,7 +252,7 @@ function App() {
           </div>}
 
         </section>}
-        {page === "docs" && <><Docs /><Guides /></>}
+        {page === "docs" && <><PermissionLab apps={apps}/><Docs /><Guides /></>}
         {page === "guides" && <><Docs /><Guides /></>}
         {page === "resources" && <><Status /><Help /></>}
         {page === "status" && <><Status /><Help /></>}
@@ -300,3 +300,12 @@ function Help() {
 
 export default App;
 
+
+function PermissionLab({apps}) {
+ const [id,setId]=useState("");
+ const [scenario,setScenario]=useState("approved");
+ const app=apps.find(a=>a.client_id===id);
+ const scopes=Array.isArray(app?.scopes)?app.scopes:[];
+ const result=scenario==="denied"?{error:"access_denied"}:scenario==="expired"?{error:"invalid_token"}:{scope:scopes.join(" "),simulation:true};
+ return <section className="panel"><h2>Permission preview and OAuth sandbox</h2><p>Local simulation only. No real tokens or accounts are created.</p><label>Application <select value={id} onChange={e=>setId(e.target.value)}><option value="">Select application</option>{apps.map(a=><option key={a.client_id} value={a.client_id}>{a.name}</option>)}</select></label>{app&&<><h3>Consent preview</h3><p>{app.name} requests:</p><ul>{scopes.map(scope=><li key={scope}>{AVAILABLE_SCOPES.find(s=>s.id===scope)?.label||scope}</li>)}</ul><label>Simulated outcome <select value={scenario} onChange={e=>setScenario(e.target.value)}><option value="approved">Approved</option><option value="denied">Denied</option><option value="expired">Expired token</option></select></label><pre>{JSON.stringify(result,null,2)}</pre></>}</section>;
+}
