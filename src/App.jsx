@@ -252,7 +252,7 @@ function App() {
           </div>}
 
         </section>}
-        {page === "docs" && <><PermissionLab apps={apps}/><Docs /><Guides /></>}
+        {page === "docs" && <><PermissionLab apps={apps}/><ApiPlayground/><Docs /><Guides /></>}
         {page === "guides" && <><Docs /><Guides /></>}
         {page === "resources" && <><Status /><Help /></>}
         {page === "status" && <><Status /><Help /></>}
@@ -308,4 +308,11 @@ function PermissionLab({apps}) {
  const scopes=Array.isArray(app?.scopes)?app.scopes:[];
  const result=scenario==="denied"?{error:"access_denied"}:scenario==="expired"?{error:"invalid_token"}:{scope:scopes.join(" "),simulation:true};
  return <section className="panel"><h2>Permission preview and OAuth sandbox</h2><p>Local simulation only. No real tokens or accounts are created.</p><label>Application <select value={id} onChange={e=>setId(e.target.value)}><option value="">Select application</option>{apps.map(a=><option key={a.client_id} value={a.client_id}>{a.name}</option>)}</select></label>{app&&<><h3>Consent preview</h3><p>{app.name} requests:</p><ul>{scopes.map(scope=><li key={scope}>{AVAILABLE_SCOPES.find(s=>s.id===scope)?.label||scope}</li>)}</ul><label>Simulated outcome <select value={scenario} onChange={e=>setScenario(e.target.value)}><option value="approved">Approved</option><option value="denied">Denied</option><option value="expired">Expired token</option></select></label><pre>{JSON.stringify(result,null,2)}</pre></>}</section>;
+}
+
+function ApiPlayground(){
+ const [result,setResult]=useState(null);
+ const [busy,setBusy]=useState(false);
+ async function run(){setBusy(true);try{const start=performance.now();const response=await fetch(ACCOUNTS+"/.well-known/oauth-authorization-server",{credentials:"omit"});const body=await response.json();setResult({status:response.status,latency_ms:Math.round(performance.now()-start),body});}catch(e){setResult({error:e.message});}finally{setBusy(false);}}
+ return <section className="panel"><h2>API playground</h2><p>Send a read-only discovery request without credentials.</p><code>GET /.well-known/oauth-authorization-server</code><button className="button button-secondary" disabled={busy} onClick={run}>{busy?"Requesting…":"Send request"}</button>{result&&<pre>{JSON.stringify(result,null,2)}</pre>}</section>;
 }
