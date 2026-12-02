@@ -1,3 +1,4 @@
+import { AcceptInvite, Directory, Workspace } from "./Workspace.jsx";
 import { useEffect, useMemo, useState } from "react";
 import {
   Activity, ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen,
@@ -78,7 +79,8 @@ function App() {
   const [user, setUser] = useState(null);
   const [apps, setApps] = useState([]);
   const [verificationApps, setVerificationApps] = useState([]);
-  const [page, setPage] = useState("overview");
+  const [page, setPage] = useState(() => location.pathname === "/directory" ? "directory" : "overview");
+  const [workspaceId, setWorkspaceId] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -213,10 +215,12 @@ function App() {
   };
 
   if (loading) return <div className="loading-screen"><div className="tc-mark">TC</div><div className="loader" /><span>Loading TC Developer</span></div>;
-  if (!token || !user) return <div className="auth-screen"><div className="auth-card"><div className="brand-lockup"><div className="tc-mark">TC</div><div><strong>Theegget Creations™</strong><span>DEVELOPER PORTAL</span></div></div><div className="auth-divider" /><Badge tone="success">TC Accounts authentication</Badge><h1>Build with TC.</h1><p>Register your application and let people use their TC identity to sign in to your service.</p>{error && <div className="notice notice-error">{error}</div>}<button className="button button-primary full" onClick={() => startLogin()}>Continue with TC <ArrowRight size={15} /></button><div className="auth-foot"><ShieldCheck size={14} /> Your TC account credentials stay with TC Accounts.</div></div></div>;
+  if ((!token || !user) && page === "directory") return <main className="page-content"><a href="/">TC Developer</a><Directory api={api}/></main>;
+  if (!token || !user) return <div className="auth-screen"><div className="auth-card"><div className="brand-lockup"><div className="tc-mark">TC</div><div><strong>Theegget Creations™</strong><span>DEVELOPER PORTAL</span></div></div><div className="auth-divider" /><Badge tone="success">TC Accounts authentication</Badge><h1>Build with TC.</h1><p>Register your application and let people use their TC identity to sign in to your service.</p>{error && <div className="notice notice-error">{error}</div>}<button className="button button-primary full" onClick={() => startLogin()}>Continue with TC <ArrowRight size={15} /></button><div className="auth-foot"><ShieldCheck size={14} /> Your TC account credentials stay with TC Accounts.</div><a href="/directory">Browse applications</a></div></div>;
 
+  const workspaceApp = apps.find(app => app.client_id === workspaceId);
   const currentTitle = page === "resources" ? "Resources" : NAV.flatMap(x => x.items).find(x => x.id === page)?.label || "Overview";
-  const primaryPages = [{ id: "overview", label: "Overview" }, { id: "applications", label: "Applications" }, { id: "docs", label: "Documentation" }, { id: "resources", label: "Resources" }];
+  const primaryPages = [{ id: "overview", label: "Overview" }, { id: "applications", label: "Applications" }, { id: "docs", label: "Documentation" }, { id: "directory", label: "Directory" }, { id: "resources", label: "Resources" }];
   return <div className="app-shell">
     <header className="app-header">
       <div className="header-inner">
@@ -237,10 +241,11 @@ function App() {
         {page === "overview" && <Overview apps={apps} setPage={id => setPage(id === "guides" ? "docs" : id)} openCreate={openCreate} />}
         {page === "applications" && <section>
           <div className="page-heading"><div><div className="eyebrow">WORKSPACE <span>/</span> APPLICATIONS</div><h1>Applications</h1><p>Manage the applications connected to your TC identity.</p></div><button className="button button-primary" onClick={openCreate}><Plus size={15} /> Create application</button></div>
-          <div className="panel"><div className="toolbar"><div className="search-box"><Search size={15} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search applications..." /></div><span className="toolbar-count">{filteredApps.length} of {apps.length} applications</span></div>
-            {filteredApps.length ? <div className="table-wrap"><table><thead><tr><th>APPLICATION</th><th>CLIENT ID</th><th>CREATED</th><th /></tr></thead><tbody>{filteredApps.map(app => <tr key={app.client_id}><td><div className="app-name-cell"><div className="app-icon"><Code2 size={16} /></div><div><strong>{app.name} {app.verified&&<span title="Verified by TC staff" style={{color:"#79b7ff"}}>✓</span>}</strong><span>{app.app_type==="plugin"?"Plugin":"Application"} · {app.redirect_uris.length} redirect URI{app.redirect_uris.length === 1 ? "" : "s"}</span></div></div></td><td><button className="copy-value" onClick={() => copy(app.client_id)}><code>{app.client_id}</code><Copy size={13} /></button></td><td className="muted-cell">{prettyDate(app.created_at)}</td><td><button className="row-action" onClick={() => openEdit(app)} title="Edit application"><Settings2 size={15} /></button></td></tr>)}</tbody></table></div> : <div className="empty-state"><div><Code2 size={22} /></div><strong>{search ? "No matching applications" : "No applications yet"}</strong><span>{search ? "Try another search term." : "Register your first application to get a client ID."}</span>{!search && <button className="button button-secondary" onClick={openCreate}><Plus size={14} /> Create application</button>}</div>}
+          <AcceptInvite api={api} token={token} refresh={async () => setApps((await api("/api/apps",token)).apps)}/><div className="panel"><div className="toolbar"><div className="search-box"><Search size={15} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search applications..." /></div><span className="toolbar-count">{filteredApps.length} of {apps.length} applications</span></div>
+            {filteredApps.length ? <div className="table-wrap"><table><thead><tr><th>APPLICATION</th><th>CLIENT ID</th><th>CREATED</th><th /></tr></thead><tbody>{filteredApps.map(app => <tr key={app.client_id}><td><div className="app-name-cell"><div className="app-icon"><Code2 size={16} /></div><div><strong>{app.name} {app.verified&&<span title="Verified by TC staff" style={{color:"#79b7ff"}}>✓</span>}</strong><span>{app.app_type==="plugin"?"Plugin":"Application"} · {app.redirect_uris.length} redirect URI{app.redirect_uris.length === 1 ? "" : "s"}</span></div></div></td><td><button className="copy-value" onClick={() => copy(app.client_id)}><code>{app.client_id}</code><Copy size={13} /></button></td><td className="muted-cell">{prettyDate(app.created_at)}</td><td><button className="button button-secondary" onClick={() => setWorkspaceId(app.client_id)}>Details</button>{!app.collaborator_role && <button className="row-action" onClick={() => openEdit(app)} title="Edit application"><Settings2 size={15} /></button>}</td></tr>)}</tbody></table></div> : <div className="empty-state"><div><Code2 size={22} /></div><strong>{search ? "No matching applications" : "No applications yet"}</strong><span>{search ? "Try another search term." : "Register your first application to get a client ID."}</span>{!search && <button className="button button-secondary" onClick={openCreate}><Plus size={14} /> Create application</button>}</div>}
             <div className="panel-footer"><span>Application credentials are scoped to your TC account.</span><span>{apps.length} total</span></div>
           </div>
+          {workspaceApp && <Workspace key={workspaceApp.client_id} app={workspaceApp} apps={apps} api={api} token={token} scopes={AVAILABLE_SCOPES} refresh={async () => setApps((await api("/api/apps", token)).apps)}/>}
           {verificationApps.length>0&&<div className="panel" style={{marginTop:24,padding:20}}>
             <h2>TC application verification</h2>
             <p>Staff review is required. A checkmark identifies an app approved by TC; it is not an absolute guarantee of safety.</p>
@@ -252,6 +257,7 @@ function App() {
           </div>}
 
         </section>}
+        {page === "directory" && <Directory api={api}/>}
         {page === "docs" && <><PermissionLab apps={apps}/><ApiPlayground/><Docs /><Guides /></>}
         {page === "guides" && <><Docs /><Guides /></>}
         {page === "resources" && <><Status /><Help /></>}

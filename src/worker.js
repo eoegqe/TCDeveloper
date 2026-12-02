@@ -1,3 +1,5 @@
+import { workspace } from "./workspace.js";
+
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 const CHATGPT_PLUGIN_REDIRECT="https://chatgpt.com/connector_platform_oauth_redirect";
 const inferType=(redirects,declared)=>redirects.includes(CHATGPT_PLUGIN_REDIRECT)||declared==="plugin"?"plugin":"application";
@@ -8,20 +10,16 @@ const random = (length = 24) => {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 };
 
-async function authenticate(request) {
+async function authenticate(request, env) {
   const header = request.headers.get("Authorization") || "";
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   if (!token || token.length > 2048) return { response: json({ error: "not_authenticated", message: "Sign in with TC to continue." }, 401) };
   try {
-    const response = await fetch("https://accounts.theegget.com/oauth/userinfo", {
-      headers: { Authorization: "Bearer " + token, Accept: "application/json" },
-      cf: { cacheTtl: 0 }
-    });
-    if (!response.ok) return { response: json({ error: "invalid_session", message: "Your TC session has expired. Sign in again." }, 401) };
-    const identity = await response.json();
-    const id = String(identity.sub || "");
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return { response: json({ error: "invalid_identity" }, 401) };
-    return { user: { id, username: String(identity.preferred_username || "TC developer") } };
+    const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token)));
+    const tokenHash = btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
+    const identity = await env.TC.prepare("SELECT u.id,u.username FROM oauth_tokens t JOIN users u ON u.id=t.user_id WHERE t.token_hash=? AND t.client_id=? AND t.revoked_at IS NULL AND t.expires_at>? AND u.status='active'").bind(tokenHash,PORTAL_CLIENT_ID,new Date().toISOString()).first();
+    if (!identity) return { response: json({ error: "invalid_session", message: "Sign in to TC Developer again." }, 401) };
+    return { user: { id: String(identity.id), username: identity.username } };
   } catch {
     return { response: json({ error: "accounts_unavailable", message: "TC Accounts could not be reached. Try again shortly." }, 503) };
   }
@@ -59,15 +57,15 @@ function validateBody(body) {
 async function apps(request, env, user) {
   if (request.method === "GET") {
     const result = await env.TC.prepare(
-      "SELECT c.client_id,c.name,c.redirect_uris_json,c.scopes_json,c.created_at,COALESCE(m.app_type,'application') AS app_type,COALESCE(m.verified,0) AS verified FROM oauth_clients c LEFT JOIN oauth_client_metadata m ON m.client_id=c.client_id WHERE c.owner_user_id=? AND c.client_id!=? ORDER BY c.created_at DESC"
-    ).bind(user.id, PORTAL_CLIENT_ID).all();
+      "SELECT c.client_id,c.name,c.redirect_uris_json,c.scopes_json,c.created_at,e.stage,CASE WHEN c.owner_user_id=? THEN NULL ELSE member.role END AS collaborator_role,COALESCE(m.app_type,'application') AS app_type,COALESCE(m.verified,0) AS verified FROM oauth_clients c LEFT JOIN oauth_client_metadata m ON m.client_id=c.client_id LEFT JOIN tcdev_environments e ON e.client_id=c.client_id LEFT JOIN tcdev_collaborators member ON member.client_id=c.client_id AND member.user_id=? WHERE (c.owner_user_id=? OR member.user_id IS NOT NULL) AND c.client_id!=? ORDER BY c.created_at DESC"
+    ).bind(user.id, user.id, user.id, PORTAL_CLIENT_ID).all();
     return json({ apps: (result.results || []).map(row => ({
       client_id: row.client_id,
       name: row.name,
-      redirect_uris: JSON.parse(row.redirect_uris_json || "[]"),
-      scopes: JSON.parse(row.scopes_json || '["profile"]'),
+      redirect_uris: row.collaborator_role ? [] : JSON.parse(row.redirect_uris_json || "[]"),
+      scopes: row.collaborator_role ? [] : JSON.parse(row.scopes_json || '["profile"]'),
       app_type: row.app_type, verified: Number(row.verified)===1,
-      created_at: row.created_at
+      created_at: row.created_at, stage: row.stage, collaborator_role: row.collaborator_role
     })) });
   }
   if (request.method === "POST") {
@@ -108,8 +106,8 @@ async function appDetail(request, env, user, clientId) {
     if (!result.meta?.changes) return json({ error: "not_found", message: "Application not found in your workspace." }, 404);
     // Changing an app resets verification for staff re-review.
     await env.TC.prepare("INSERT INTO oauth_client_metadata(client_id,app_type,verified,verified_by,verified_at) VALUES(?,?,0,NULL,NULL) ON CONFLICT(client_id) DO UPDATE SET app_type=excluded.app_type,verified=0,verified_by=NULL,verified_at=NULL").bind(clientId,parsed.value.app_type).run();
-    const row = await env.TC.prepare("SELECT created_at FROM oauth_clients WHERE client_id = ? AND owner_user_id = ?").bind(clientId, user.id).first();
-    return json({ app: { client_id: clientId, name: parsed.value.name, redirect_uris: parsed.value.redirects, scopes: parsed.value.scopes,app_type:parsed.value.app_type,verified:false, created_at: row?.created_at || null } });
+    const row = await env.TC.prepare("SELECT c.created_at,e.stage FROM oauth_clients c LEFT JOIN tcdev_environments e ON e.client_id=c.client_id WHERE c.client_id = ? AND c.owner_user_id = ?").bind(clientId, user.id).first();
+    return json({ app: { client_id: clientId, name: parsed.value.name, redirect_uris: parsed.value.redirects, scopes: parsed.value.scopes,app_type:parsed.value.app_type,verified:false, created_at: row?.created_at || null, stage: row?.stage || null } });
   }
   return json({ error: "method_not_allowed" }, 405);
 }
@@ -138,9 +136,11 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/api/health" && request.method === "GET") return json({ status: "ok", service: "tcdeveloper" });
     if (url.pathname.startsWith("/api/")) {
-      const auth = await authenticate(request);
+      const auth = url.pathname === "/api/directory" ? {} : await authenticate(request, env);
       if (auth.response) return auth.response;
       try {
+        const managed = await workspace(request, env, url, auth.user, json, { portalClientId: PORTAL_CLIENT_ID, validateBody, random });
+        if (managed) return managed;
         if (url.pathname === "/api/verification") return await verifyApps(request,env,auth.user,null);
         if (url.pathname.startsWith("/api/verification/")) return await verifyApps(request,env,auth.user,decodeURIComponent(url.pathname.slice("/api/verification/".length)));
         if (url.pathname === "/api/apps") return await apps(request, env, auth.user);
