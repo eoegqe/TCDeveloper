@@ -1,3 +1,5 @@
+import { webhookSettings } from "./webhooks.js";
+import { integrationKeys } from "./integration-keys.js";
 import { collaborationInvite, collaborators } from "./collaborators.js";
 import { sandbox } from "./sandbox.js";
 
@@ -16,7 +18,7 @@ export async function workspace(request, env, url, user, json, helpers) {
     return json({ apps: rows.results || [] });
   }
 
-  const match = /^\/api\/apps\/([A-Za-z0-9_-]{1,100})\/(directory|changelog|environments|analytics|sandbox|collaborators)$/.exec(url.pathname);
+  const match = /^\/api\/apps\/([A-Za-z0-9_-]{1,100})\/(directory|changelog|environments|analytics|sandbox|collaborators|keys|webhooks)$/.exec(url.pathname);
   if (!match) return null;
   const [, id, feature] = match;
   if (id === helpers.portalClientId) return forbidden(json);
@@ -26,6 +28,8 @@ export async function workspace(request, env, url, user, json, helpers) {
   if (!app) return forbidden(json);
   const owner = String(app.owner_user_id) === user.id;
   if (!owner && !(feature === "analytics" && request.method === "GET") && !(feature === "changelog" && (request.method === "GET" || app.role === "release_editor" && request.method === "POST"))) return forbidden(json);
+  if (feature === "webhooks") return webhookSettings(request,env,id,json,helpers.random);
+  if (feature === "keys") return integrationKeys(request,db,id,json,helpers.random);
   if (feature === "collaborators") return collaborators(request,db,id,json,helpers.random);
 
   if (feature === "sandbox") return sandbox(request,db,id,json,helpers.random);

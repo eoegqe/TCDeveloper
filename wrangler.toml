@@ -17,3 +17,6 @@ custom_domain = true
 binding = "TC"
 database_name = "tc"
 database_id = "fd0e9d90-b443-4002-8378-f0d817fb415b"
+
+[triggers]
+crons = ["* * * * *", "0 3 * * *"]

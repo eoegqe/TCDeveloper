@@ -1,3 +1,5 @@
+import { webhookCron } from "./webhooks.js";
+import { readIntegrationReleases } from "./integration-keys.js";
 import { workspace } from "./workspace.js";
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
@@ -132,10 +134,27 @@ async function verifyApps(request,env,user,clientId){
 }
 
 export default {
-  async fetch(request, env) {
+  scheduled(controller,env,ctx) {
+    if (controller?.cron === "0 3 * * *") {
+      const now = Date.now();
+      ctx.waitUntil(env.TC.batch([
+        env.TC.prepare("DELETE FROM tcdev_webhook_deliveries WHERE created_at<? AND status!='pending'").bind(now-30*86400000),
+        env.TC.prepare("DELETE FROM tcdev_api_usage WHERE day<date('now','-90 days')"),
+        env.TC.prepare("DELETE FROM tcdev_sandbox_grants WHERE expires_at<=?").bind(now),
+        env.TC.prepare("DELETE FROM tcdev_collaborator_invites WHERE expires_at<=?").bind(now)
+      ]));
+    } else {
+      ctx.waitUntil(webhookCron(env));
+    }
+  },
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/api/health" && request.method === "GET") return json({ status: "ok", service: "tcdeveloper" });
     if (url.pathname.startsWith("/api/")) {
+      if (url.pathname === "/api/v1/releases") {
+        try { return await readIntegrationReleases(request,env,json,ctx); }
+        catch (error) { console.error("TC Developer releases error:", error?.name || "Error"); return json({error:"internal_error"},500); }
+      }
       const auth = url.pathname === "/api/directory" ? {} : await authenticate(request, env);
       if (auth.response) return auth.response;
       try {

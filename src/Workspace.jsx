@@ -65,7 +65,7 @@ export function Workspace({ app, apps, api, token, refresh, scopes }) {
       <h3>API analytics</h3>
       <p>Last 30 days of attributable OAuth API requests.</p>
       {data.analytics.length ? <div className="table-wrap"><table><thead><tr><th>Endpoint</th><th>Requests</th><th>Success rate</th><th>Errors</th><th>Average latency</th></tr></thead><tbody>{data.analytics.map(row => <tr key={row.endpoint}><td>{row.endpoint}</td><td>{row.requests}</td><td>{(100 * row.successes / row.requests).toFixed(1)}%</td><td>{row.errors}</td><td>{row.average_ms} ms</td></tr>)}</tbody></table></div> : <p>No requests recorded.</p>}
-      {!app.collaborator_role && <><Sandbox endpoint={base + "/sandbox"} api={api} token={token}/><Collaborators endpoint={base + "/collaborators"} api={api} token={token}/></>}<h3>Application changelog</h3>
+      {!app.collaborator_role && <><Sandbox endpoint={base + "/sandbox"} api={api} token={token}/><Collaborators endpoint={base + "/collaborators"} api={api} token={token}/><IntegrationKeys endpoint={base + "/keys"} api={api} token={token}/><Webhooks endpoint={base + "/webhooks"} api={api} token={token}/></>}<h3>Application changelog</h3>
       {app.collaborator_role !== "viewer" && <form onSubmit={event => submit(event, "changelog", "POST", form => Object.fromEntries(form))}>
         <label className="field"><span>Version</span><input name="version" required maxLength={40} placeholder="1.0.0" /></label>
         <label className="field"><span>Release notes</span><textarea name="notes" required maxLength={4000} rows={3} /></label>
@@ -188,5 +188,78 @@ function Collaborators({ endpoint, api, token }) {
     {invitation && <p>Share this one-time code with your collaborator before {new Date(invitation.expires_at).toLocaleTimeString()}. <code>{invitation.token}</code></p>}
     {error && <p role="alert">{error}</p>}
     <ul>{members.map(member => <li key={member.user_id}>{member.username} · {member.role.replace("_"," ")} <button className="button button-secondary" onClick={() => update("DELETE",{user_id:member.user_id})} disabled={busy}>Remove</button></li>)}</ul>
+  </section>;
+}
+
+function IntegrationKeys({ endpoint, api, token }) {
+  const [current, setCurrent] = useState(null);
+  const [generated, setGenerated] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    api(endpoint,token).then(data => { if(active) setCurrent(data.current); }).catch(error => { if(active) setError(error.message); });
+    return () => { active = false; };
+  }, [endpoint,token]);
+  async function update(method) {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api(endpoint,token,{method});
+      setGenerated(method === "POST" ? result : null);
+      setCurrent(method === "POST" ? result : null);
+    } catch(error) { setError(error.message); } finally { setBusy(false); }
+  }
+  return <section>
+    <h3>Integration API key</h3>
+    <p>Use this application’s key as a bearer credential for <code>GET /api/v1/releases</code>. The key can only read this application’s changelog.</p>
+    {current && <p>Current key created {new Date(current.created_at).toLocaleString()}.</p>}
+    <button className="button button-secondary" onClick={() => update("POST")} disabled={busy}>{current ? "Rotate key" : "Create key"}</button>
+    {current && <button className="button button-secondary" onClick={() => { if(window.confirm("Revoke all integration keys for this application?")) update("DELETE"); }} disabled={busy}>Revoke all keys</button>}
+    {generated && <p>Copy the new integration key. It is shown once. <code>{generated.token}</code>{generated.previous_expires_at && <> The previous key expires at {new Date(generated.previous_expires_at).toLocaleTimeString()}.</>}</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+function Webhooks({ endpoint, api, token }) {
+  const [data, setData] = useState({webhooks:[],deliveries:[]});
+  const [busy, setBusy] = useState(false);
+  const [secret, setSecret] = useState("");
+  const [message, setMessage] = useState("");
+  const refresh = () => api(endpoint,token);
+  useEffect(() => {
+    let active = true;
+    refresh().then(result => { if(active) setData(result); }).catch(error => { if(active) setMessage(error.message); });
+    return () => { active = false; };
+  }, [endpoint,token]);
+  async function update(method,body) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api(endpoint,token,{method,body:JSON.stringify(body)});
+      if (result.secret) setSecret(result.secret);
+      if (result.queued) setMessage("Delivery queued.");
+      setData(await refresh());
+    } catch(error) {setMessage(error.message);} finally {setBusy(false);}
+  }
+  return <section>
+    <h3>Webhooks</h3>
+    <p>Receive signed <code>release.created</code> events and test deliveries. Verify the <code>TC-Webhook-Signature</code> header with HMAC-SHA256 over the <code>TC-Webhook-Timestamp</code> value, a period, and the raw JSON body. Reject stale timestamps and deduplicate by <code>TC-Webhook-Id</code>.</p>
+    <form onSubmit={event => { event.preventDefault(); update("POST",{action:"register",url:new FormData(event.currentTarget).get("url")}); }}>
+      <label className="field"><span>Public HTTPS endpoint</span><input name="url" type="url" required maxLength={1000} /></label>
+      <button className="button button-secondary" disabled={busy}>Register endpoint</button>
+    </form>
+    {secret && <p>Copy the signing secret for the endpoint you just verified. <code>{secret}</code> <button className="button button-secondary" onClick={()=>setSecret("")}>Hide key</button></p>}
+    {message && <p role="status">{message}</p>}
+    <ul>{data.webhooks.map(hook => <li key={hook.id}>
+      <code>{hook.url}</code>
+      <p>Add TXT record <code>_tcdev-webhook.{new URL(hook.url).hostname}</code> with value <code>{hook.challenge}</code>. Keep the record in place for deliveries.</p>
+      <button className="button button-secondary" disabled={busy} onClick={() => update("POST",{action:"verify",id:hook.id})}>{hook.verified_at?"Verify again and show signing key":"Verify endpoint"}</button>
+      {hook.verified_at && <button className="button button-secondary" disabled={busy} onClick={() => update("POST",{action:"test",id:hook.id})}>Send test</button>}
+      <button className="button button-secondary" disabled={busy} onClick={() => {if(window.confirm("Remove this webhook and its delivery history?")) update("DELETE",{id:hook.id});}}>Remove webhook</button>
+    </li>)}</ul>
+    <h4>Delivery history</h4>
+    <button className="button button-secondary" disabled={busy} onClick={() => refresh().then(setData).catch(error=>setMessage(error.message))}>Refresh deliveries</button>
+    <ul>{data.deliveries.map(delivery=><li key={delivery.id}>{delivery.event} · {delivery.status} · {delivery.attempts} attempts {delivery.last_status && '· HTTP '+delivery.last_status} {delivery.status==="failed" && <button className="button button-secondary" disabled={busy} onClick={()=>update("POST",{action:"retry",delivery_id:delivery.id})}>Retry</button>}</li>)}</ul>
   </section>;
 }
